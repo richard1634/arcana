@@ -3,6 +3,8 @@
 [ext_resource type="Script" path="res://scripts/terrain_generator.gd" id="1_terrain"]
 [ext_resource type="Script" path="res://fly_controller.gd" id="2_fly"]
 [ext_resource type="Script" path="res://scripts/grass_spawner.gd" id="3_grass"]
+[ext_resource type="Script" path="res://scripts/building_spawner.gd" id="4_building"]
+[ext_resource type="Script" path="res://scripts/sky_setup.gd" id="5_sky"]
 
 [sub_resource type="Shader" id="TerrainShader"]
 code = "shader_type spatial;
@@ -39,6 +41,9 @@ ambient_light_energy = 0.6
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_1")
 
+[node name="SkySetup" type="Node3D" parent="."]
+script = ExtResource("5_sky")
+
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.433013, 0.25, 0, 0.5, 0.866025, -0.5, -0.75, 0.433013, 0, 50, 0)
 light_energy = 2.0
@@ -53,6 +58,9 @@ script = ExtResource("1_terrain")
 
 [node name="Grass" type="MultiMeshInstance3D" parent="."]
 script = ExtResource("3_grass")
+
+[node name="Buildings" type="Node3D" parent="."]
+script = ExtResource("4_building")
 
 [node name="Player" type="CharacterBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 15, 125)

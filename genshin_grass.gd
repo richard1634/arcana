@@ -74,7 +74,6 @@ func generate_grass():
 	
 	# Clear existing grass if regenerating
 	if lod_mmi_nodes.size() > 0:
-		print("  - Clearing ", lod_mmi_nodes.size(), " existing LOD nodes")
 		for lod_mmi in lod_mmi_nodes:
 			if is_instance_valid(lod_mmi):
 				lod_mmi.queue_free()

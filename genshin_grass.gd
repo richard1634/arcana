@@ -10,6 +10,8 @@ extends Node3D
 @export var lod_strand_counts = [3, 2, 1]  # Strands per tuft for each LOD level
 @export var show_performance_stats = true  # Show FPS and grass count on screen
 @export var enable_performance_testing = true  # Allow keyboard controls to adjust grass count
+@export var use_repo_mesh = true  # Use the grass_triangle.obj mesh from repository
+@export var grass_mesh_path = "res://Assets/grass_triangle.obj"  # Path to grass mesh
 
 # Terrain height sampling
 var terrain_generator = null
@@ -66,8 +68,13 @@ func _ready():
 	generate_grass()
 
 func generate_grass():
+	print("=== GENERATE_GRASS CALLED ===")
+	print("  - use_repo_mesh: ", use_repo_mesh)
+	print("  - grass_mesh_path: ", grass_mesh_path)
+	
 	# Clear existing grass if regenerating
 	if lod_mmi_nodes.size() > 0:
+		print("  - Clearing ", lod_mmi_nodes.size(), " existing LOD nodes")
 		for lod_mmi in lod_mmi_nodes:
 			if is_instance_valid(lod_mmi):
 				lod_mmi.queue_free()
@@ -80,8 +87,69 @@ func generate_grass():
 	if use_lod:
 		# Create meshes for each LOD level
 		for lod_idx in range(lod_strand_counts.size()):
-			var strands = lod_strand_counts[lod_idx]
-			var lod_mesh = create_grass_blade_mesh_lod(strands)
+			var lod_mesh: ArrayMesh
+			if use_repo_mesh:
+				print("=== ATTEMPTING TO LOAD REPOSITORY MESH ===")
+				print("  - Path: ", grass_mesh_path)
+				
+				# Try loading the OBJ - in Godot 4, OBJ files are imported as Mesh resources
+				var loaded_resource = load(grass_mesh_path)
+				print("  - Loaded resource type: ", loaded_resource.get_class() if loaded_resource else "null")
+				
+				if loaded_resource:
+					print("  - Resource loaded successfully!")
+					print("  - Resource class: ", loaded_resource.get_class())
+					print("  - Resource path: ", loaded_resource.resource_path if loaded_resource.has_method("get") and "resource_path" in loaded_resource else "N/A")
+					
+					# In Godot 4, OBJ files load as Mesh (which can be ArrayMesh or PrimitiveMesh)
+					if loaded_resource is ArrayMesh:
+						lod_mesh = loaded_resource as ArrayMesh
+						print("  - SUCCESS: Using repository ArrayMesh")
+						if lod_mesh.get_surface_count() > 0:
+							var arrays = lod_mesh.surface_get_arrays(0)
+							if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+								var vertices = arrays[Mesh.ARRAY_VERTEX]
+								print("  - Mesh vertices: ", vertices.size())
+								print("  - First vertex: ", vertices[0] if vertices.size() > 0 else "N/A")
+							else:
+								print("  - WARNING: No vertex array found")
+						else:
+							print("  - WARNING: No surfaces in mesh")
+					elif loaded_resource is Mesh:
+						print("  - Loaded as Mesh, converting to ArrayMesh...")
+						# Try to get the mesh data
+						var mesh_resource = loaded_resource as Mesh
+						print("  - Mesh surface count: ", mesh_resource.get_surface_count())
+						if mesh_resource.get_surface_count() > 0:
+							# Create ArrayMesh from the loaded mesh
+							var arrays = mesh_resource.surface_get_arrays(0)
+							print("  - Got arrays, size: ", arrays.size())
+							if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+								var vertices = arrays[Mesh.ARRAY_VERTEX]
+								print("  - Source vertices: ", vertices.size())
+								print("  - First vertex: ", vertices[0] if vertices.size() > 0 else "N/A")
+							var new_mesh = ArrayMesh.new()
+							new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+							lod_mesh = new_mesh
+							print("  - SUCCESS: Converted Mesh to ArrayMesh")
+							print("  - New mesh vertices: ", arrays[Mesh.ARRAY_VERTEX].size() if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX] else 0)
+						else:
+							print("  - WARNING: Loaded mesh has no surfaces")
+							var strands = lod_strand_counts[lod_idx]
+							lod_mesh = create_grass_blade_mesh_lod(strands)
+					else:
+						print("  - WARNING: Unexpected resource type: ", loaded_resource.get_class())
+						print("  - Using generated mesh instead")
+						var strands = lod_strand_counts[lod_idx]
+						lod_mesh = create_grass_blade_mesh_lod(strands)
+				else:
+					print("  - ERROR: Failed to load mesh file!")
+					print("  - Using generated mesh instead")
+					var strands = lod_strand_counts[lod_idx]
+					lod_mesh = create_grass_blade_mesh_lod(strands)
+			else:
+				var strands = lod_strand_counts[lod_idx]
+				lod_mesh = create_grass_blade_mesh_lod(strands)
 			lod_meshes.append(lod_mesh)
 			
 			var lod_mmi = MultiMeshInstance3D.new()
@@ -108,7 +176,21 @@ func generate_grass():
 			lod_mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 			
 			lod_mmi.multimesh = lod_mm
-			print("  - Created LOD ", lod_idx, ": strands=", strands, " range=", close_dist, "-", far_dist)
+			
+			# Debug: Verify mesh is actually assigned
+			if lod_mm.mesh:
+				print("  - LOD ", lod_idx, " mesh assigned: ", lod_mm.mesh.get_class())
+				print("  - Mesh resource path: ", lod_mm.mesh.resource_path if lod_mm.mesh.resource_path else "No path (generated)")
+				print("  - Mesh surface count: ", lod_mm.mesh.get_surface_count())
+				if lod_mm.mesh.get_surface_count() > 0:
+					var test_arrays = lod_mm.mesh.surface_get_arrays(0)
+					if test_arrays.size() > Mesh.ARRAY_VERTEX:
+						var vertices = test_arrays[Mesh.ARRAY_VERTEX]
+						print("  - Mesh vertex count: ", vertices.size())
+			else:
+				print("  - ERROR: LOD ", lod_idx, " mesh is NULL!")
+			
+			print("  - Created LOD ", lod_idx, " range=", close_dist, "-", far_dist)
 	else:
 		# Single mesh without LOD
 		var mmi = MultiMeshInstance3D.new()
@@ -116,12 +198,78 @@ func generate_grass():
 		lod_mmi_nodes.append(mmi)
 		
 		var mm = MultiMesh.new()
-		var grass_mesh = create_grass_blade_mesh()
+		var grass_mesh: ArrayMesh
+		if use_repo_mesh:
+			print("=== ATTEMPTING TO LOAD REPOSITORY MESH (NON-LOD) ===")
+			print("  - Path: ", grass_mesh_path)
+			
+			var loaded_resource = load(grass_mesh_path)
+			print("  - Loaded resource type: ", loaded_resource.get_class() if loaded_resource else "null")
+			
+			if loaded_resource:
+				print("  - Resource loaded successfully!")
+				print("  - Resource class: ", loaded_resource.get_class())
+				
+				if loaded_resource is ArrayMesh:
+					grass_mesh = loaded_resource as ArrayMesh
+					print("  - SUCCESS: Using repository ArrayMesh")
+					if grass_mesh.get_surface_count() > 0:
+						var arrays = grass_mesh.surface_get_arrays(0)
+						if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+							var vertices = arrays[Mesh.ARRAY_VERTEX]
+							print("  - Mesh vertices: ", vertices.size())
+							print("  - First vertex: ", vertices[0] if vertices.size() > 0 else "N/A")
+				elif loaded_resource is Mesh:
+					print("  - Loaded as Mesh, converting to ArrayMesh...")
+					var mesh_resource = loaded_resource as Mesh
+					print("  - Mesh surface count: ", mesh_resource.get_surface_count())
+					if mesh_resource.get_surface_count() > 0:
+						var arrays = mesh_resource.surface_get_arrays(0)
+						print("  - Got arrays, size: ", arrays.size())
+						if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+							var vertices = arrays[Mesh.ARRAY_VERTEX]
+							print("  - Source vertices: ", vertices.size())
+							print("  - First vertex: ", vertices[0] if vertices.size() > 0 else "N/A")
+						var new_mesh = ArrayMesh.new()
+						new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+						grass_mesh = new_mesh
+						print("  - SUCCESS: Converted Mesh to ArrayMesh")
+						print("  - New mesh vertices: ", arrays[Mesh.ARRAY_VERTEX].size() if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX] else 0)
+					else:
+						print("  - WARNING: Loaded mesh has no surfaces, using generated mesh")
+						grass_mesh = create_grass_blade_mesh()
+				else:
+					print("  - WARNING: Unexpected resource type: ", loaded_resource.get_class())
+					print("  - Using generated mesh instead")
+					grass_mesh = create_grass_blade_mesh()
+			else:
+				print("  - ERROR: Failed to load mesh file!")
+				print("  - Using generated mesh instead")
+				grass_mesh = create_grass_blade_mesh()
+		else:
+			grass_mesh = create_grass_blade_mesh()
 		mm.mesh = grass_mesh
+		
+		# Debug: Verify mesh is actually assigned
+		if mm.mesh:
+			print("  - Non-LOD mesh assigned: ", mm.mesh.get_class())
+			print("  - Mesh resource path: ", mm.mesh.resource_path if mm.mesh.resource_path else "No path (generated)")
+			print("  - Mesh surface count: ", mm.mesh.get_surface_count())
+			if mm.mesh.get_surface_count() > 0:
+				var test_arrays = mm.mesh.surface_get_arrays(0)
+				if test_arrays.size() > Mesh.ARRAY_VERTEX:
+					var vertices = test_arrays[Mesh.ARRAY_VERTEX]
+					print("  - Mesh vertex count: ", vertices.size())
+		else:
+			print("  - ERROR: Non-LOD mesh is NULL!")
+		
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.instance_count = grass_count
 		mm.use_custom_data = true
 		mmi.multimesh = mm
+		
+		print("  - MultiMesh assigned to MultiMeshInstance3D")
+		print("  - MultiMeshInstance3D visible: ", mmi.visible)
 	
 	print("Creating ", grass_count, " grass blades with variations...")
 	
@@ -187,9 +335,40 @@ func generate_grass():
 	
 	# Apply shader material to all LOD levels
 	grass_material = create_genshin_grass_material()
-	for lod_mmi in lod_mmi_nodes:
+	print("=== APPLYING MATERIAL ===")
+	print("  - Material created: ", grass_material != null)
+	print("  - LOD nodes count: ", lod_mmi_nodes.size())
+	for lod_idx in range(lod_mmi_nodes.size()):
+		var lod_mmi = lod_mmi_nodes[lod_idx]
 		lod_mmi.material_override = grass_material
 		lod_mmi.extra_cull_margin = 0.0  # Tight culling for grass
+		
+		# Debug: Verify material and mesh
+		print("  - LOD ", lod_idx, ":", lod_mmi.name)
+		if lod_mmi.multimesh:
+			print("    - MultiMesh exists")
+			if lod_mmi.multimesh.mesh:
+				var mesh = lod_mmi.multimesh.mesh
+				print("    - Mesh: ", mesh.get_class())
+				print("    - Mesh resource path: ", mesh.resource_path if mesh.resource_path else "No path (generated)")
+				print("    - Mesh surface count: ", mesh.get_surface_count())
+				if mesh.get_surface_count() > 0:
+					var arrays = mesh.surface_get_arrays(0)
+					if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+						var vertices = arrays[Mesh.ARRAY_VERTEX]
+						print("    - Mesh vertex count: ", vertices.size())
+						if vertices.size() > 0:
+							print("    - First vertex: ", vertices[0])
+							print("    - Last vertex: ", vertices[vertices.size() - 1])
+						# Check if this is the triangular mesh (should have 6 vertices)
+						if vertices.size() == 6:
+							print("    - *** CONFIRMED: Using triangular mesh (6 vertices) ***")
+						else:
+							print("    - WARNING: Vertex count is ", vertices.size(), " (expected 6 for triangular mesh)")
+			else:
+				print("    - ERROR: Mesh is NULL!")
+		else:
+			print("    - ERROR: MultiMesh is NULL!")
 	
 	print("Grass MultiMesh created successfully!")
 	print("  - Instance count: ", grass_count)

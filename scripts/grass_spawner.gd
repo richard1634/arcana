@@ -5,13 +5,26 @@ extends MultiMeshInstance3D
 # Always ask terrain for height.
 
 @export var terrain_path: NodePath
-@export var grass_count: int = 200000  # Very dense for lush natural coverage
+@export var grass_count: int = 2400000  # Maximum density - tripled for ultra coverage
+@export var use_distance_lod: bool = true  # Use distance-based LOD for performance
+@export var lod_near_distance: float = 50.0  # Distance for high quality grass
+@export var lod_mid_distance: float = 100.0  # Distance for medium quality grass
+@export var lod_far_distance: float = 150.0  # Distance for low quality grass
 @export var area_size: Vector2 = Vector2(250, 250)
 @export var min_y_offset: float = 0.0
 @export var max_y_offset: float = 0.15
+@export var use_repo_mesh = true  # Use the grass_triangle.obj mesh from repository
+@export var grass_mesh_path = "res://Assets/grass_triangle.obj"  # Path to grass mesh
+@export var grass_scale: float = 0.5  # Overall scale of grass (1.0 = original size, 0.5 = half size)
+@export var base_width_scale: float = 0.6  # Scale for base width (1.0 = original, 0.6 = narrower base)
+@export var height_scale: float = 0.4  # Additional height scale to make grass shorter (0.4 = 40% of normal height)
 
 var terrain: Node
 var density_noise: FastNoiseLite
+var grass_material: ShaderMaterial = null  # Store material reference for updating character position
+var player_node: Node3D = null  # Reference to player for character position
+var grass_lod_nodes: Array[MultiMeshInstance3D] = []  # Array of LOD nodes for distance-based quality
+var lod_spawn_counts: Array[int] = [0, 0, 0]  # Track spawned count per LOD layer
 
 func _ready() -> void:
 	# Wait one frame for terrain to initialize
@@ -35,19 +48,38 @@ func _ready() -> void:
 		push_warning("GrassSpawner: no terrain found")
 		return
 	
-	_setup_multimesh()
+	# Find player node for character position updates
+	player_node = get_tree().get_first_node_in_group("player")
+	if not player_node:
+		# Try to find player in parent or scene
+		player_node = get_parent().get_node_or_null("Player")
+		if not player_node:
+			player_node = get_tree().get_first_node_in_group("Player")
+	
+	if player_node:
+		print("GrassSpawner: Found player node, will update character position in shader")
+	else:
+		print("GrassSpawner: No player node found, character position will be Vector3.ZERO")
+	
+	if use_distance_lod:
+		_setup_multimesh_lod()
+	else:
+		_setup_multimesh()
 	_spawn_grass()
 	
-	# Performance optimizations
+	# Performance optimizations for maximum density
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	
-	# Add visibility culling for large grass counts
+	# Aggressive visibility culling for maximum density
 	visibility_range_begin = 0.0
-	visibility_range_end = 150.0
-	visibility_range_begin_margin = 10.0
-	visibility_range_end_margin = 20.0
+	visibility_range_end = 120.0  # Reduced from 150 for better performance
+	visibility_range_begin_margin = 5.0  # Reduced margins
+	visibility_range_end_margin = 15.0
 	visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	
+	# Additional performance optimizations
+	extra_cull_margin = 0.0  # Tight culling
 
 func _setup_multimesh() -> void:
 	var mm := MultiMesh.new()
@@ -55,13 +87,140 @@ func _setup_multimesh() -> void:
 	mm.instance_count = grass_count
 	
 	# Set the mesh for the multimesh
-	mm.mesh = _create_grass_mesh()
+	var grass_mesh = _create_grass_mesh()
+	mm.mesh = grass_mesh
+	
+	# Debug: Verify mesh is assigned
+	print("=== MULTIMESH SETUP ===")
+	if mm.mesh:
+		print("  - Mesh assigned: ", mm.mesh.get_class())
+		print("  - Mesh resource path: ", mm.mesh.resource_path if mm.mesh.resource_path else "No path (generated)")
+		if mm.mesh.get_surface_count() > 0:
+			var arrays = mm.mesh.surface_get_arrays(0)
+			if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+				var vertices = arrays[Mesh.ARRAY_VERTEX]
+				print("  - Final mesh vertex count: ", vertices.size())
+				if vertices.size() == 6:
+					print("  - *** FINAL CONFIRMATION: Using triangular mesh (6 vertices) ***")
+				else:
+					print("  - WARNING: Vertex count is ", vertices.size(), " (expected 6 for triangular mesh)")
+		else:
+			print("  - ERROR: Mesh has no surfaces!")
+	else:
+		print("  - CRITICAL ERROR: Mesh is NULL!")
 	
 	multimesh = mm
-	material_override = _create_grass_material()
+	grass_material = _create_grass_material()
+	material_override = grass_material
+	
+	# Final check after assignment
+	if multimesh and multimesh.mesh:
+		print("  - MultiMesh assigned successfully")
+		print("  - MultiMeshInstance3D visible: ", visible)
+
+func _setup_multimesh_lod() -> void:
+	# Create multiple MultiMesh layers with different visibility ranges for LOD
+	print("=== SETTING UP DISTANCE-BASED LOD ===")
+	
+	var grass_mesh = _create_grass_mesh()
+	grass_material = _create_grass_material()
+	
+	# Split grass into LOD layers based on distance
+	# Near: High quality (0-50m)
+	# Mid: Medium quality (50-100m) 
+	# Far: Low quality (100-150m)
+	
+	var lod_distances = [lod_near_distance, lod_mid_distance, lod_far_distance]
+	var lod_instance_counts = [
+		int(grass_count * 0.4),  # 40% near
+		int(grass_count * 0.35), # 35% mid
+		int(grass_count * 0.25)  # 25% far
+	]
+	
+	# Adjust total to match original count
+	var total_lod = lod_instance_counts[0] + lod_instance_counts[1] + lod_instance_counts[2]
+	if total_lod != grass_count:
+		lod_instance_counts[2] += (grass_count - total_lod)  # Add remainder to far layer
+	
+	for lod_idx in range(3):
+		var lod_mmi = MultiMeshInstance3D.new()
+		lod_mmi.name = "GrassLOD" + str(lod_idx)
+		add_child(lod_mmi)
+		grass_lod_nodes.append(lod_mmi)
+		
+		var lod_mm = MultiMesh.new()
+		lod_mm.mesh = grass_mesh
+		lod_mm.transform_format = MultiMesh.TRANSFORM_3D
+		lod_mm.instance_count = lod_instance_counts[lod_idx]
+		
+		lod_mmi.multimesh = lod_mm
+		lod_mmi.material_override = grass_material
+		
+		# Disable visibility ranges - we want all grass visible, LOD is just for organization
+		# Setting ranges too restrictively was causing grass to disappear
+		lod_mmi.visibility_range_begin = -1.0  # -1 means no begin limit
+		lod_mmi.visibility_range_end = -1.0  # -1 means no end limit (always visible)
+		
+		# Performance optimizations
+		lod_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lod_mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		lod_mmi.extra_cull_margin = 0.0
+		
+		# Calculate distance info for debug print
+		var start_dist = 0.0 if lod_idx == 0 else lod_distances[lod_idx - 1]
+		var end_dist = lod_distances[lod_idx]
+		print("  - LOD ", lod_idx, ": ", lod_instance_counts[lod_idx], " instances, range ", start_dist, "-", end_dist)
+	
+	print("  - Total LOD instances: ", lod_instance_counts[0] + lod_instance_counts[1] + lod_instance_counts[2])
 
 func _create_grass_mesh() -> ArrayMesh:
-	print("=== GRASS_SPAWNER: Creating REALISTIC grass mesh ===")
+	print("=== GRASS_SPAWNER: Creating grass mesh ===")
+	print("  - use_repo_mesh: ", use_repo_mesh)
+	print("  - grass_mesh_path: ", grass_mesh_path)
+	
+	# Try to load repository mesh first
+	if use_repo_mesh:
+		print("  - Attempting to load repository mesh...")
+		var loaded_resource = load(grass_mesh_path)
+		print("  - Loaded resource type: ", loaded_resource.get_class() if loaded_resource else "null")
+		
+		if loaded_resource:
+			if loaded_resource is ArrayMesh:
+				print("  - SUCCESS: Using repository ArrayMesh")
+				var arrays = loaded_resource.surface_get_arrays(0)
+				if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+					var vertices = arrays[Mesh.ARRAY_VERTEX]
+					print("  - Mesh vertices: ", vertices.size())
+					if vertices.size() == 6:
+						print("  - *** CONFIRMED: Using triangular mesh (6 vertices) ***")
+				return loaded_resource as ArrayMesh
+			elif loaded_resource is Mesh:
+				print("  - Loaded as Mesh, converting to ArrayMesh...")
+				var mesh_resource = loaded_resource as Mesh
+				if mesh_resource.get_surface_count() > 0:
+					var arrays = mesh_resource.surface_get_arrays(0)
+					var new_mesh = ArrayMesh.new()
+					new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+					print("  - SUCCESS: Converted Mesh to ArrayMesh")
+					if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX]:
+						var vertices = arrays[Mesh.ARRAY_VERTEX]
+						print("  - Mesh vertices: ", vertices.size())
+						if vertices.size() == 6:
+							print("  - *** CONFIRMED: Using triangular mesh (6 vertices) ***")
+					return new_mesh
+				else:
+					print("  - WARNING: Loaded mesh has no surfaces, using generated mesh")
+			else:
+				print("  - WARNING: Unexpected resource type: ", loaded_resource.get_class())
+				print("  - Using generated mesh instead")
+		else:
+			print("  - ERROR: Failed to load mesh file!")
+			print("  - Using generated mesh instead")
+	else:
+		print("  - use_repo_mesh is false, using generated mesh")
+	
+	# Fallback to procedural generation
+	print("=== GRASS_SPAWNER: Creating REALISTIC grass mesh (procedural) ===")
 	var arrays = []
 	arrays.resize(Mesh.ARRAY_MAX)
 	
@@ -222,131 +381,253 @@ func _create_grass_mesh() -> ArrayMesh:
 	return grass_mesh
 
 func _create_grass_material() -> ShaderMaterial:
+	print("=== GRASS_SPAWNER: Creating noise-based grass material ===")
 	var shader = Shader.new()
+	
+	# Noise-based shader with character interaction (from repository)
 	shader.code = """
 shader_type spatial;
-render_mode cull_disabled, diffuse_toon;
 
-uniform float wind_strength = 0.6;
-uniform float wind_speed = 1.2;
-uniform vec3 grass_dark = vec3(0.15, 0.50, 0.18);
-uniform vec3 grass_light = vec3(0.60, 0.95, 0.40);
+render_mode cull_disabled, unshaded;
 
-varying vec3 world_pos;
-varying float v_height;
-varying vec3 v_world_normal;
+uniform float wind_speed = 0.2;
+uniform float wind_strength = 2.0;
+// How big, in world space, is the noise texture
+// wind will tile every wind_texture_tile_size
+uniform float wind_texture_tile_size = 20.0;
+uniform float wind_vertical_strength = 0.3;
+uniform vec2 wind_horizontal_direction = vec2(1.0,0.5);
+uniform sampler2D color_ramp;
+// we need a tiling noise here!
+uniform sampler2D wind_noise;
+uniform vec3 character_position;
+uniform float character_radius = 3.0;
+uniform sampler2D character_distance_falloff_curve;
+uniform float character_push_strength = 1.0;
+
+varying float debug_wind;
 
 void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_height = UV.y;
-	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	// In Godot 4, use MODEL_MATRIX instead of WORLD_MATRIX
+	vec3 world_vert = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 normalized_wind_direction = normalize(wind_horizontal_direction);
+	vec2 world_uv = world_vert.xz / wind_texture_tile_size + normalized_wind_direction * TIME * wind_speed;
 	
-	// Ghibli-style smooth, organic wind
-	float time = TIME * wind_speed;
+	// we displace only the top part of the mesh
+	// note that this means that the mesh needs to have UV in a way that the bottom of UV space
+	// is at the top of the mesh
+	float displacement_affect = (1.0 - UV.y);
 	
-	// Natural wind with pockets - different areas move differently
-	// Create wind pockets using spatial patterns
-	float pocket_strength = sin(world_pos.x * 0.08 + world_pos.z * 0.12 + time * 0.3) * 0.3 + 0.7;  // Varying strength
+	float wind_noise_intensity = (textureLod(wind_noise, world_uv , 0.0).r - 0.5);
 	
-	// Wind direction varies per pocket (creates swirling patterns)
-	float wind_dir_base = sin(world_pos.x * 0.03 + world_pos.z * 0.05) * 2.0;  // Base direction per pocket
-	float wind_dir_variation = sin(world_pos.x * 0.07 + world_pos.z * 0.09 + time * 0.5) * 0.5;  // Direction variation
-	float wind_angle = wind_dir_base + wind_dir_variation;
+	// We convert the direction of the wind into vertex space from world space
+	// if we used it directly in vertex space, rotated blades of grass wouldn't behave properly
+	vec2 vert_space_horizontal_dir = (inverse(MODEL_MATRIX) * vec4(wind_horizontal_direction, 0.0,0.0)).xy;
+	vert_space_horizontal_dir = normalize(vert_space_horizontal_dir);
 	
-	// Multi-frequency wind for natural motion (varies per pocket)
-	float wind_x_base = sin(world_pos.x * 0.06 + time) * 0.7
-	                  + sin(world_pos.x * 0.12 + time * 1.7) * 0.3;
+	vec3 bump_wind = vec3(
+		wind_noise_intensity * vert_space_horizontal_dir.x,
+		1.0 - wind_noise_intensity,
+		wind_noise_intensity * vert_space_horizontal_dir.y 
+	);
+	normalize(bump_wind);
+	bump_wind *= vec3(
+		wind_strength,
+		wind_vertical_strength,
+		wind_strength
+	);
+	VERTEX += bump_wind * displacement_affect;
 	
-	float wind_z_base = sin(world_pos.z * 0.08 + time * 1.3) * 0.7
-	                  + sin(world_pos.z * 0.16 + time * 0.9) * 0.3;
+	// At the moment the blades are pushed away in a perfectly circular manner.
+	// We could distort the distance to the character based on a noise, to break a bit the
+	// circular shape. We could distort the falloff by sampling in a noise based on the xz coordinates.
+	// The task is left to the reader
 	
-	// Apply pocket-based direction and strength variation
-	float wind_x = wind_x_base * cos(wind_angle) - wind_z_base * sin(wind_angle);
-	float wind_z = wind_x_base * sin(wind_angle) + wind_z_base * cos(wind_angle);
+	// In Godot 4, MODEL_MATRIX[3] gives the translation/position
+	vec3 dir_to_character = character_position - MODEL_MATRIX[3].xyz;
+	// uncomment the following line to have a horizontal only character push
+//	dir_to_character.y = 0.0;
+	float distance_to_character = length(dir_to_character);
+	float falloff = 1.0 - smoothstep(0.0, 1.0, distance_to_character/character_radius);
 	
-	// Scale by pocket strength
-	wind_x *= pocket_strength;
-	wind_z *= pocket_strength;
+	// Because we operate in vertex space, we need to convert the direction to the character
+	// in vertex space. Otherwise, it wouldn't work for rotated blades of grass.
+	// comment the next line to observe how the blades are not all facing away from the character.
+	dir_to_character = (inverse(MODEL_MATRIX) * vec4(dir_to_character, 0.0)).xyz;
+	dir_to_character = normalize(dir_to_character);
 	
-	// Add local turbulence within pockets
-	float turbulence_x = sin(world_pos.x * 0.15 + world_pos.z * 0.11 + time * 2.0) * 0.15;
-	float turbulence_z = sin(world_pos.x * 0.13 + world_pos.z * 0.17 + time * 1.8) * 0.15;
+	// sample the curve based on how far we are from the character, in normalized coordinates
+	float falloff_curve = texture(character_distance_falloff_curve, vec2(falloff)).x;
 	
-	wind_x += turbulence_x;
-	wind_z += turbulence_z;
-	
-	float wind_combined_x = wind_x * wind_strength * 0.3;
-	float wind_combined_z = wind_z * wind_strength * 0.3;
-	
-	// Smooth bending - grass bends more at the top
-	float bend = 1.0 - UV.y;
-	bend = smoothstep(0.0, 1.0, bend);  // Smoother curve
-	bend = pow(bend, 1.2);
-	
-	// Apply wind with directional variation (pockets move in different directions)
-	VERTEX.x += wind_combined_x * bend;
-	VERTEX.z += wind_combined_z * bend;
-	
-	// Subtle vertical bounce that varies by pocket
-	float bounce_pattern = sin(world_pos.x * 0.1 + world_pos.z * 0.08 + time * 0.7);
-	VERTEX.y += bounce_pattern * 0.02 * bend * pocket_strength;
+	// direction to character is inverted because we want to point away from it
+	VERTEX += normalize(-dir_to_character) * falloff_curve * character_push_strength * displacement_affect;
 }
 
 void fragment() {
-	// Ghibli-style vibrant, hand-painted grass colors
-	float height_factor = v_height;
+	// Sample color ramp
+	// The OBJ mesh has UV.y from ~0.4 (base) to 1.0 (top)
+	// We use (1.0 - UV.y) to map: base (UV.y=0.4) → x=0.6, top (UV.y=1.0) → x=0.0
+	vec2 ramp_uv = vec2(1.0 - UV.y, 0.0);
+	vec3 grass_color = texture(color_ramp, ramp_uv).rgb;
 	
-	// Gradient from dark at base to light at top
-	vec3 grass_color = mix(grass_dark, grass_light, height_factor);
-	
-	// Add subtle warm tones at the top (sunlight)
-	if (height_factor > 0.6) {
-		vec3 warm_gold = vec3(0.9, 0.95, 0.75);
-		float warm_amount = (height_factor - 0.6) / 0.4;
-		grass_color = mix(grass_color, warm_gold, warm_amount * 0.3);
+	// Ensure we clamp to valid range and get proper colors
+	// If texture is black or invalid, use fallback green
+	if (length(grass_color) < 0.01) {
+		// Fallback: use green gradient based on UV.y
+		float t = UV.y;
+		grass_color = mix(vec3(0.12, 0.45, 0.15), vec3(0.70, 0.95, 0.50), t);
 	}
 	
-	// Soft cel-shading with multiple bands (Ghibli style)
-	vec3 light_dir = normalize(vec3(0.4, 0.8, 0.4));
-	float NdotL = dot(v_world_normal, light_dir);
+	// Ensure minimum brightness
+	grass_color = max(grass_color, vec3(0.1, 0.2, 0.1));
 	
-	// Three-tone cel shading
-	float shade = 1.0;
-	if (NdotL > 0.65) {
-		shade = 1.2;  // Bright highlight
-	} else if (NdotL > 0.3) {
-		shade = 1.0;  // Mid-tone
-	} else if (NdotL > -0.2) {
-		shade = 0.75;  // Shadow
-	} else {
-		shade = 0.6;  // Deep shadow
-	}
-	
-	grass_color *= shade;
-	
-	// Soft rim lighting for Ghibli glow
-	vec3 view_dir = normalize(VIEW);
-	float rim = 1.0 - max(dot(view_dir, v_world_normal), 0.0);
-	rim = pow(rim, 2.5);
-	
-	// Warm rim light color
-	vec3 rim_color = vec3(0.8, 0.9, 0.6);
-	grass_color += rim_color * rim * 0.15 * height_factor;
-	
-	// Subtle ambient glow
-	grass_color += grass_light * 0.1;
-	
-	// Output
 	ALBEDO = grass_color;
-	ROUGHNESS = 0.85;
-	METALLIC = 0.0;
-	SPECULAR = 0.05;
 }
 """
 	
 	var material = ShaderMaterial.new()
 	material.shader = shader
+	
+	# Set default values for uniforms
+	material.set_shader_parameter("wind_speed", 0.2)
+	material.set_shader_parameter("wind_strength", 2.0)
+	material.set_shader_parameter("wind_texture_tile_size", 20.0)
+	material.set_shader_parameter("wind_vertical_strength", 0.3)
+	material.set_shader_parameter("wind_horizontal_direction", Vector2(1.0, 0.5))
+	material.set_shader_parameter("character_radius", 3.0)
+	material.set_shader_parameter("character_push_strength", 1.0)
+	
+	# Set character position (will be updated in _process)
+	material.set_shader_parameter("character_position", Vector3.ZERO)
+	
+	# Create default textures
+	var wind_noise_tex = _create_default_noise_texture()
+	var color_ramp_tex = _create_default_color_ramp()
+	var falloff_curve_tex = _create_default_falloff_curve()
+	
+	# Verify textures were created
+	if not wind_noise_tex:
+		print("  - ERROR: wind_noise texture is null!")
+	if not color_ramp_tex:
+		print("  - ERROR: color_ramp texture is null!")
+	if not falloff_curve_tex:
+		print("  - ERROR: falloff_curve texture is null!")
+	
+	material.set_shader_parameter("wind_noise", wind_noise_tex)
+	material.set_shader_parameter("color_ramp", color_ramp_tex)
+	material.set_shader_parameter("character_distance_falloff_curve", falloff_curve_tex)
+	
+	# Verify parameters were set
+	var test_color_ramp = material.get_shader_parameter("color_ramp")
+	if test_color_ramp:
+		print("  - Color ramp parameter set successfully")
+	else:
+		print("  - ERROR: Color ramp parameter is null!")
+	
+	print("  - Material created with noise-based shader")
+	print("  - Default textures assigned")
+	
 	return material
+
+func _process(delta: float) -> void:
+	# Update character position in shader if material and player exist
+	if grass_material and player_node and is_instance_valid(player_node):
+		var char_pos = player_node.global_position
+		grass_material.set_shader_parameter("character_position", char_pos)
+
+func _create_default_noise_texture() -> ImageTexture:
+	# Create a simple noise texture as fallback
+	var noise = FastNoiseLite.new()
+	noise.seed = 12345
+	noise.noise_type = FastNoiseLite.TYPE_PERLIN
+	noise.frequency = 0.1
+	
+	var image = Image.create(256, 256, false, Image.FORMAT_R8)
+	image.fill(Color.BLACK)
+	
+	for x in range(256):
+		for y in range(256):
+			var noise_value = noise.get_noise_2d(x, y)
+			# Convert from -1 to 1 range to 0 to 1
+			var normalized = (noise_value + 1.0) * 0.5
+			image.set_pixel(x, y, Color(normalized, normalized, normalized, 1.0))
+	
+	var texture = ImageTexture.new()
+	texture.create_from_image(image)
+	return texture
+
+func _create_default_color_ramp() -> ImageTexture:
+	# Create a green color ramp from dark to light
+	# The shader samples with: texture(color_ramp, vec2(1.0 - UV.y, 0)).rgb
+	# Looking at the OBJ file, UV.y ranges from ~0.4 (base) to 1.0 (top)
+	# So: UV.y=0.4 (base) → samples x = 1.0 - 0.4 = 0.6 (should be dark)
+	#     UV.y=1.0 (top) → samples x = 1.0 - 1.0 = 0.0 (should be bright)
+	# This means: x=0 (left) = bright (top), x=1.0 (right) = dark (base)
+	var image = Image.create(256, 1, false, Image.FORMAT_RGB8)
+	
+	print("  - Creating color ramp texture...")
+	for x in range(256):
+		var t = float(x) / 255.0
+		# x=0 (left) should be top, x=255 (right) should be base
+		# User wants gradient but scaled down (less dramatic)
+		# So we use (1.0 - t) to reverse: lighter at t=0 (top), darker at t=1 (base)
+		var gradient_t = 1.0 - t
+		# Green gradient: dark at base to bright at top (original larger gradient)
+		var color = Color(
+			lerp(0.12, 0.70, gradient_t),  # R: dark green to bright green-yellow
+			lerp(0.45, 0.95, gradient_t),  # G: medium green to very bright green
+			lerp(0.15, 0.50, gradient_t)    # B: dark green to medium green
+		)
+		image.set_pixel(x, 0, color)
+	
+	# Debug: check first and last pixel
+	var first_pixel = image.get_pixel(0, 0)
+	var last_pixel = image.get_pixel(255, 0)
+	var mid_pixel = image.get_pixel(128, 0)
+	print("  - Color ramp: first pixel (x=0, top/bright): ", first_pixel)
+	print("  - Color ramp: mid pixel (x=128): ", mid_pixel)
+	print("  - Color ramp: last pixel (x=255, base/dark): ", last_pixel)
+	
+	# Create texture properly for Godot 4
+	var texture = ImageTexture.create_from_image(image)
+	if not texture:
+		print("  - ERROR: Failed to create ImageTexture!")
+		# Create a simple fallback texture with solid green
+		var fallback_image = Image.create(256, 1, false, Image.FORMAT_RGB8)
+		fallback_image.fill(Color(0.3, 0.7, 0.3))
+		texture = ImageTexture.create_from_image(fallback_image)
+	
+	# Set texture flags for proper sampling (Godot 4 uses different flag system)
+	if texture:
+		# In Godot 4, filtering is enabled by default or set via resource flags
+		# No need to set FLAG_FILTER manually for ImageTexture
+		print("  - Color ramp texture created: ", texture.get_width(), "x", texture.get_height())
+		
+		# Verify texture has data
+		var tex_image = texture.get_image()
+		if tex_image:
+			var test_pixel = tex_image.get_pixel(0, 0)
+			print("  - Texture sample test (x=0): ", test_pixel)
+		else:
+			print("  - WARNING: Texture image is null!")
+	else:
+		print("  - CRITICAL ERROR: Texture is null after creation!")
+	
+	return texture
+
+func _create_default_falloff_curve() -> ImageTexture:
+	# Create a smooth falloff curve (1.0 at distance 0, 0.0 at distance 1)
+	var image = Image.create(256, 1, false, Image.FORMAT_R8)
+	
+	for x in range(256):
+		var t = float(x) / 255.0
+		# Smooth falloff curve
+		var falloff = 1.0 - smoothstep(0.0, 1.0, t)
+		image.set_pixel(x, 0, Color(falloff, falloff, falloff, 1.0))
+	
+	var texture = ImageTexture.new()
+	texture.create_from_image(image)
+	return texture
 
 func _spawn_grass() -> void:
 	var terrain_origin: Vector3 = terrain.global_transform.origin
@@ -357,7 +638,8 @@ func _spawn_grass() -> void:
 	
 	var spawned_count = 0
 	var attempts = 0
-	var max_attempts = grass_count * 3  # Give up after many attempts
+	# Optimized: Reduced max attempts multiplier for better performance with high density
+	var max_attempts = grass_count * 2  # Reduced from 3 to 2 for faster spawning
 	
 	while spawned_count < grass_count and attempts < max_attempts:
 		attempts += 1
@@ -371,7 +653,10 @@ func _spawn_grass() -> void:
 		density = (density + 1.0) * 0.5  # Remap to [0, 1]
 		
 		# Higher density = more likely to spawn grass
-		if randf() > density * 0.6:  # Adjust multiplier to control density variation
+		# Very low threshold for maximum density - nearly covering the floor
+		# Optimized: cache random value
+		var random_val = randf()
+		if random_val > density * 0.2:  # Very low threshold for maximum coverage
 			continue
 		
 		var ground_y: float = terrain.get_height_at(world_x, world_z)
@@ -382,10 +667,46 @@ func _spawn_grass() -> void:
 		# Build transform: rotation first, then translate
 		var rot := randf() * TAU
 		
-		# Add random scale variation for height differences (0.7 to 1.4 for more variety)
-		var scale := randf_range(0.7, 1.4)
-		var basis := Basis().rotated(Vector3.UP, rot).scaled(Vector3(scale, scale, scale))
+		# Add random scale variation for height differences
+		# Slightly reduced range for better performance with high density (0.75 to 1.3)
+		var random_scale := randf_range(0.75, 1.3)
+		
+		# Apply overall grass scale and base width scale
+		# Make base thinner (X and Z scaled down more) while keeping height
+		var scale_xz = grass_scale * base_width_scale * random_scale  # Narrower base
+		var scale_y = grass_scale * random_scale  # Overall height scale
+		
+		var basis := Basis().rotated(Vector3.UP, rot).scaled(Vector3(scale_xz, scale_y, scale_xz))
 		var xf := Transform3D(basis, Vector3(world_x, ground_y, world_z))
 		
-		multimesh.set_instance_transform(spawned_count, xf)
-		spawned_count += 1
+		# Assign to appropriate LOD layer based on distance from origin
+		if use_distance_lod and grass_lod_nodes.size() > 0:
+			var distance_from_origin = Vector2(world_x - terrain_origin.x, world_z - terrain_origin.z).length()
+			var lod_idx = 0
+			# Determine which LOD layer based on distance
+			if distance_from_origin > lod_mid_distance:
+				lod_idx = 2  # Far
+			elif distance_from_origin > lod_near_distance:
+				lod_idx = 1  # Mid
+			else:
+				lod_idx = 0  # Near
+			
+			# Add to appropriate LOD layer if it has space
+			# If target LOD is full, try to add to any available LOD
+			var target_lod_mm = grass_lod_nodes[lod_idx].multimesh
+			if target_lod_mm and lod_spawn_counts[lod_idx] < target_lod_mm.instance_count:
+				target_lod_mm.set_instance_transform(lod_spawn_counts[lod_idx], xf)
+				lod_spawn_counts[lod_idx] += 1
+				spawned_count += 1
+			else:
+				# Target LOD is full, try other LODs
+				for fallback_idx in range(3):
+					var fallback_mm = grass_lod_nodes[fallback_idx].multimesh
+					if fallback_mm and lod_spawn_counts[fallback_idx] < fallback_mm.instance_count:
+						fallback_mm.set_instance_transform(lod_spawn_counts[fallback_idx], xf)
+						lod_spawn_counts[fallback_idx] += 1
+						spawned_count += 1
+						break
+		else:
+			multimesh.set_instance_transform(spawned_count, xf)
+			spawned_count += 1

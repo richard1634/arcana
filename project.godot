@@ -14,6 +14,10 @@ config/name="Arcana 3D Game"
 run/main_scene="res://scenes/arena.tscn"
 config/features=PackedStringArray("4.5")
 
+[autoload]
+
+Globals="*res://scripts/Globals.gd"
+
 [display]
 
 window/size/viewport_width=1920
@@ -23,3 +27,7 @@ window/size/viewport_height=1080
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+[plugin]
+
+addons/scatter/enabled=true

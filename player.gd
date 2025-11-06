@@ -3,6 +3,9 @@ extends CharacterBody3D
 @export var speed = 5.0
 @export var jump_velocity = 4.5
 @export var mouse_sensitivity = 0.002
+@export var zoom_speed = 0.5
+@export var min_zoom = 1.0
+@export var max_zoom = 10.0
 
 # Get the gravity from the project settings to be synced with RigidBody nodes.
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -19,6 +22,19 @@ func _input(event):
 		rotate_y(-event.relative.x * mouse_sensitivity)
 		camera.rotate_x(-event.relative.y * mouse_sensitivity)
 		camera.rotation.x = clamp(camera.rotation.x, deg_to_rad(-90), deg_to_rad(90))
+	
+	# Handle mouse wheel zoom
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			zoom_camera(-zoom_speed)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			zoom_camera(zoom_speed)
+
+func zoom_camera(amount: float):
+	# Adjust camera distance from player
+	var new_z = camera.position.z + amount
+	new_z = clamp(new_z, min_zoom, max_zoom)
+	camera.position.z = new_z
 
 func _physics_process(delta):
 	# Add the gravity.
@@ -40,16 +56,10 @@ func _physics_process(delta):
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		input_dir.x += 1
 
-	# Debug input
-	if input_dir != Vector2.ZERO and Engine.get_physics_frames() % 60 == 0:  # Print every second
-		print("Input detected: ", input_dir)
-
 	var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	if direction:
 		velocity.x = direction.x * speed
 		velocity.z = direction.z * speed
-		if Engine.get_physics_frames() % 60 == 0:
-			print("Moving with velocity: ", velocity.x, ", ", velocity.z)
 	else:
 		velocity.x = move_toward(velocity.x, 0, speed)
 		velocity.z = move_toward(velocity.z, 0, speed)

@@ -1,76 +1,55 @@
-[gd_scene load_steps=12 format=3 uid="uid://bjqhrtqvq2cqk"]
+[gd_scene load_steps=10 format=3 uid="uid://bjqhrtqvq2cqk"]
 
-[ext_resource type="Script" uid="uid://0bc6ibry5nbv" path="res://grass_generator.gd" id="1_0xm2m"]
 [ext_resource type="Script" uid="uid://kbl8k53l207i" path="res://player.gd" id="1_q8h3k"]
-[ext_resource type="Script" path="res://simple_grass.gd" id="3_simple"]
-[ext_resource type="Script" path="res://test_multimesh.gd" id="4_test"]
-[ext_resource type="Script" path="res://working_grass.gd" id="5_working"]
-[ext_resource type="Script" path="res://genshin_grass.gd" id="6_genshin"]
+[ext_resource type="Script" uid="uid://yf7scvpxpd4v" path="res://genshin_grass.gd" id="6_genshin"]
 
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 1
 background_color = Color(0.4, 0.6, 0.8, 1)
 ambient_light_color = Color(0.3, 0.3, 0.3, 1)
 
-[sub_resource type="Shader" id="Shader_1"]
-code = "// Grass shader with wind animation
-shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled;
-
-uniform float wind_strength : hint_range(0.0, 2.0) = 0.8;
-uniform float wind_speed : hint_range(0.0, 5.0) = 1.0;
-uniform vec3 wind_direction = vec3(1.0, 0.0, 0.5);
-uniform sampler2D grass_texture : hint_default_white;
-
-varying vec3 world_pos;
-varying float height_factor;
-
-void vertex() {
-    world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-
-    // Calculate height factor for color variation
-    height_factor = VERTEX.y / 4.0; // Assuming grass height is 4.0
-
-    // Simple wind animation for performance
-    float time = TIME * wind_speed;
-    float wind_wave = sin(world_pos.x * 0.05 + time) * wind_strength;
-
-    // Apply wind based on height (higher parts move more)
-    float wind_influence = smoothstep(0.0, 4.0, VERTEX.y);
-    VERTEX.x += wind_wave * wind_influence * 0.5;
-    VERTEX.z += wind_wave * wind_influence * 0.3;
-}
+[sub_resource type="Shader" id="FloorShader"]
+code = "shader_type spatial;
 
 void fragment() {
-    // Simple green color for testing
-    vec3 grass_color = mix(
-        vec3(0.2, 0.5, 0.1),  // Base green
-        vec3(0.4, 0.8, 0.2),  // Light green
-        height_factor
-    );
-
-    ALBEDO = grass_color;
-    ALPHA = 0.8;  // Semi-transparent
-
-    ROUGHNESS = 0.8;
-    METALLIC = 0.0;
+	// Create natural grass color variation using world position
+	vec3 world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	
+	// Multiple green color variations for natural look
+	vec3 grass_base = vec3(0.2, 0.45, 0.15);      // Dark green
+	vec3 grass_mid = vec3(0.28, 0.52, 0.18);      // Medium green
+	vec3 grass_light = vec3(0.32, 0.58, 0.22);   // Light green
+	vec3 grass_dark = vec3(0.18, 0.42, 0.13);    // Darker green
+	
+	// Create variation patterns using sine waves at different scales
+	float variation1 = sin(world_pos.x * 0.5 + world_pos.z * 0.3) * 0.5 + 0.5;
+	float variation2 = sin(world_pos.x * 1.2 + world_pos.z * 0.8) * 0.5 + 0.5;
+	float variation3 = sin(world_pos.x * 0.2 + world_pos.z * 0.15) * 0.5 + 0.5;
+	float variation4 = sin(world_pos.x * 0.8 + world_pos.z * 1.1) * 0.5 + 0.5;
+	
+	// Combine variations for more complex color mixing
+	float color_mix = (variation1 * 0.3 + variation2 * 0.25 + variation3 * 0.25 + variation4 * 0.2);
+	
+	// Mix between multiple green shades for natural variation
+	vec3 final_color;
+	if (color_mix < 0.33) {
+		final_color = mix(grass_dark, grass_base, color_mix * 3.0);
+	} else if (color_mix < 0.66) {
+		final_color = mix(grass_base, grass_mid, (color_mix - 0.33) * 3.0);
+	} else {
+		final_color = mix(grass_mid, grass_light, (color_mix - 0.66) * 3.0);
+	}
+	
+	ALBEDO = final_color;
+	ROUGHNESS = 0.9;
 }"
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_1"]
+[sub_resource type="ShaderMaterial" id="FloorMaterial"]
 render_priority = 0
-shader = SubResource("Shader_1")
-shader_parameter/wind_strength = 0.8
-shader_parameter/wind_speed = 1.0
-shader_parameter/wind_direction = Vector3(1, 0, 0.5)
-
-[sub_resource type="MultiMesh" id="MultiMesh_1"]
-instance_count = 100
-buffer = PackedFloat32Array(2.02e-43, 3e-45, 0, 1e-45, 0, 0, 6e-45, 0, 0, 0, 0, 0, 2, 4.5918e-41, 4.5918e-41, 0, 0, 0, 0, 0, 5.803e-42, 4.5e-44, 4.5e-44, 1.1e-44, 2.2e-44, 2.3418052e-38, 1.1e-44, 1.1e-44, 9.1477e-41, 1.1e-44, 0, 3.57e-43, 0, 0, 0, 9e-44, 2.2e-44, 2.2e-44, 2.2e-44, 2.2e-44, 3.4e-44, 0, 0, 0, 1.99e-43, 1.51e-43, 1e-44, 0, -15.295654, 6.04e-43, -15.295658, 6.04e-43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -13.459595, 6.04e-43, -13.462555, 6.04e-43, -13.471436, 6.04e-43, -13.468475, 6.04e-43, -13.464035, 6.04e-43, -13.469955, 6.04e-43, -13.472916, 6.04e-43, -13.474396, 6.04e-43, -13.461075, 6.04e-43, -13.465515, 6.04e-43, -13.466995, 6.04e-43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.5e-44, 0, 6.098e-42, 0, -13.459595, 6.04e-43, 0, 0, -13.462555, 6.04e-43, 0, 0, -13.471436, 6.04e-43, 0, 0, -13.469955, 6.04e-43, 0, 0, 0, 0, 0, 0, -13.472916, 6.04e-43, -13.474396, 6.04e-43, -13.461075, 6.04e-43, -13.465515, 6.04e-43, -13.466995, 6.04e-43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -13.468475, 6.04e-43, 0, 0, -13.464035, 6.04e-43, 0, 0, 0, 0, 0, 0, 0, 0, 1e-45, 1e-45, 3e-45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8.63e-43, 1.3e-42, 8.63e-43, 1.3e-42, 0, 0, 1.99e-43, 1.51e-43, 0, 6e-45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e-45, 0, 0, 0, 0, 0, 1e-45, 1.1646e-41, 1e-45, 6e-45, 7e-45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.51e-43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e-45, 0, 0, 3e-45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.750236e-39, 0, 0, 0, 0, 0, 0, 1.148e-41, 0, 0, 0, 0, 0, 0, 9.1835e-41, 9.1835e-41, 9.2034e-41, 9.1987e-41, 0, 0, 1e-45, 0, 1.4e-44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-
-[sub_resource type="BoxMesh" id="BoxMesh_2"]
-size = Vector3(2, 2, 2)
+shader = SubResource("FloorShader")
 
 [sub_resource type="BoxMesh" id="BoxMesh_1"]
+material = SubResource("FloorMaterial")
 size = Vector3(100, 0.2, 100)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_1"]
@@ -116,4 +95,4 @@ shape = SubResource("CapsuleShape3D_1")
 mesh = SubResource("CapsuleMesh_1")
 
 [node name="Camera3D" type="Camera3D" parent="Player"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 3)
+transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0, 3, 5)

@@ -1,0 +1,116 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/procedural_terrain.gd" id="1_terrain"]
+[ext_resource type="Script" path="res://player.gd" id="2_player"]
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_1"]
+height = 1.8
+radius = 0.3
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
+height = 1.8
+radius = 0.3
+
+[sub_resource type="Shader" id="Shader_1"]
+code = "shader_type spatial;
+
+uniform vec3 low_color : source_color = vec3(0.22, 0.48, 0.18);  // Darker grass green
+uniform vec3 low_color2 : source_color = vec3(0.28, 0.52, 0.20);  // Medium grass green
+uniform vec3 low_color3 : source_color = vec3(0.25, 0.50, 0.19);  // Variant grass green
+uniform vec3 mid_color : source_color = vec3(0.4, 0.6, 0.25);  // Yellow-green
+uniform vec3 high_color : source_color = vec3(0.45, 0.35, 0.25);  // Sandy brown
+uniform vec3 peak_color : source_color = vec3(0.5, 0.5, 0.5);  // Gray rock
+uniform float transition_height = 4.0;
+
+varying vec3 world_position;
+
+void vertex() {
+	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	float height = world_position.y;
+	
+	// Multi-layer color blending based on height
+	vec3 terrain_color;
+	
+	if (height < 2.0) {
+		// Low areas - varied grass green with natural variation
+		float green_variation = sin(world_position.x * 0.3) * sin(world_position.z * 0.4) * 0.5 + 0.5;
+		float green_variation2 = sin(world_position.x * 0.7 + world_position.z * 0.5) * 0.5 + 0.5;
+		float mix_factor = (green_variation + green_variation2) * 0.5;
+		
+		// Mix between three green shades for natural variation
+		if (mix_factor < 0.33) {
+			terrain_color = mix(low_color, low_color2, mix_factor * 3.0);
+		} else if (mix_factor < 0.66) {
+			terrain_color = mix(low_color2, low_color3, (mix_factor - 0.33) * 3.0);
+		} else {
+			terrain_color = mix(low_color3, low_color, (mix_factor - 0.66) * 3.0);
+		}
+	} else if (height < 4.0) {
+		// Medium-low - blend to yellow-green
+		float t = (height - 2.0) / 2.0;
+		terrain_color = mix(low_color, mid_color, t);
+	} else if (height < 6.0) {
+		// Medium-high - blend to brown
+		float t = (height - 4.0) / 2.0;
+		terrain_color = mix(mid_color, high_color, t);
+	} else {
+		// Peaks - blend to gray
+		float t = (height - 6.0) / 2.0;
+		t = clamp(t, 0.0, 1.0);
+		terrain_color = mix(high_color, peak_color, t);
+	}
+	
+	// Add slight color variation based on position for natural look
+	float variation = sin(world_position.x * 0.1) * sin(world_position.z * 0.1) * 0.1;
+	terrain_color += vec3(variation * 0.1);
+	
+	ALBEDO = terrain_color;
+	ROUGHNESS = 0.85;
+	SPECULAR = 0.1;
+}"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_1"]
+shader = SubResource("Shader_1")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 1
+background_color = Color(0.5, 0.7, 0.9, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.6, 0.7, 0.8, 1)
+ambient_light_energy = 0.5
+tonemap_mode = 2
+
+[node name="ProceduralTerrain" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="Terrain" type="StaticBody3D" parent="."]
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Terrain"]
+material_override = SubResource("ShaderMaterial_1")
+script = ExtResource("1_terrain")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.433013, 0.25, 0, 0.5, 0.866025, -0.5, -0.75, 0.433013, 0, 50, 0)
+light_energy = 2.0
+light_color = Color(1, 0.95, 0.85, 1)
+shadow_enabled = true
+directional_shadow_mode = 1
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 100, 20, 100)
+script = ExtResource("2_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+shape = SubResource("CapsuleShape3D_1")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Player"]
+mesh = SubResource("CapsuleMesh_1")
+
+[node name="Camera3D" type="Camera3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0, 3, 5)
+fov = 75.0

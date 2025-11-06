@@ -1,0 +1,68 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/terrain_generator.gd" id="1_terrain"]
+[ext_resource type="Script" path="res://fly_controller.gd" id="2_fly"]
+[ext_resource type="Script" path="res://scripts/grass_spawner.gd" id="3_grass"]
+
+[sub_resource type="Shader" id="TerrainShader"]
+code = "shader_type spatial;
+render_mode cull_disabled;
+
+void fragment() {
+	// Simple grass green color
+	vec3 grass_color = vec3(0.2, 0.45, 0.15);
+	ALBEDO = grass_color;
+	ROUGHNESS = 0.9;
+	METALLIC = 0.0;
+}"
+
+[sub_resource type="ShaderMaterial" id="TerrainMaterial"]
+shader = SubResource("TerrainShader")
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_1"]
+height = 1.8
+radius = 0.3
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
+height = 1.8
+radius = 0.3
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 1
+background_color = Color(0.5, 0.7, 0.95, 1)
+ambient_light_source = 3
+ambient_light_color = Color(0.7, 0.8, 0.9, 1)
+ambient_light_energy = 0.6
+
+[node name="Arena" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.433013, 0.25, 0, 0.5, 0.866025, -0.5, -0.75, 0.433013, 0, 50, 0)
+light_energy = 2.0
+light_color = Color(1, 0.95, 0.85, 1)
+shadow_enabled = true
+
+[node name="Terrain" type="StaticBody3D" parent="."]
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Terrain"]
+material_override = SubResource("TerrainMaterial")
+script = ExtResource("1_terrain")
+
+[node name="Grass" type="MultiMeshInstance3D" parent="."]
+script = ExtResource("3_grass")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 125, 15, 125)
+script = ExtResource("2_fly")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+shape = SubResource("CapsuleShape3D_1")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Player"]
+mesh = SubResource("CapsuleMesh_1")
+
+[node name="Camera3D" type="Camera3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0, 3, 5)

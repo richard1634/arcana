@@ -5,12 +5,12 @@ extends MultiMeshInstance3D
 # Always ask terrain for height.
 
 @export var terrain_path: NodePath
-@export var grass_count: int = 2400000  # Maximum density - tripled for ultra coverage
+@export var grass_count: int = 800000  # Reduced density for faster loading
 @export var use_distance_lod: bool = true  # Use distance-based LOD for performance
-@export var lod_near_distance: float = 50.0  # Distance for high quality grass
-@export var lod_mid_distance: float = 100.0  # Distance for medium quality grass
-@export var lod_far_distance: float = 150.0  # Distance for low quality grass
-@export var area_size: Vector2 = Vector2(250, 250)
+@export var lod_near_distance: float = 60.0  # Closer high-quality range
+@export var lod_mid_distance: float = 120.0  # Mid-quality range tightened
+@export var lod_far_distance: float = 180.0  # Far-quality range tightened
+@export var area_size: Vector2 = Vector2(400, 400)  # Smaller coverage area
 @export var min_y_offset: float = 0.0
 @export var max_y_offset: float = 0.15
 @export var use_repo_mesh = true  # Use the grass_triangle.obj mesh from repository
@@ -388,7 +388,7 @@ func _create_grass_material() -> ShaderMaterial:
 	shader.code = """
 shader_type spatial;
 
-render_mode cull_disabled, unshaded;
+render_mode depth_draw_opaque, cull_disabled, unshaded;
 
 uniform float wind_speed = 0.2;
 uniform float wind_strength = 2.0;
@@ -406,10 +406,12 @@ uniform sampler2D character_distance_falloff_curve;
 uniform float character_push_strength = 1.0;
 
 varying float debug_wind;
+varying vec3 world_position;
 
 void vertex() {
 	// In Godot 4, use MODEL_MATRIX instead of WORLD_MATRIX
 	vec3 world_vert = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_position = world_vert;
 	vec2 normalized_wind_direction = normalize(wind_horizontal_direction);
 	vec2 world_uv = world_vert.xz / wind_texture_tile_size + normalized_wind_direction * TIME * wind_speed;
 	
@@ -481,6 +483,9 @@ void fragment() {
 	// Ensure minimum brightness
 	grass_color = max(grass_color, vec3(0.1, 0.2, 0.1));
 	
+	// Note: depth_draw_opaque in render_mode ensures proper depth testing
+	// Camera near plane is set to 0.1 to prevent getting too close
+	// This should prevent z-fighting and green artifacts when flying fast
 	ALBEDO = grass_color;
 }
 """

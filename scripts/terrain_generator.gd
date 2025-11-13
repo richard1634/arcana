@@ -1,14 +1,14 @@
 @tool
 extends MeshInstance3D
 
-@export var width: int = 250
-@export var depth: int = 250
+@export var width: int = 500  # Scaled up 2x
+@export var depth: int = 500  # Scaled up 2x
 @export var vertex_spacing: float = 1.0
 @export var max_height: float = 12.0
 @export var terrain_seed: int = 1234
 @export var base_frequency: float = 0.03  # Lower frequency for smoother, larger features
 @export var ridge_strength: float = 2.0  # Reduced ridge for less harsh peaks
-@export var center_flat_radius: float = 25.0
+@export var center_flat_radius: float = 50.0  # Scaled up 2x
 @export var auto_regen: bool = false
 
 var base_noise := FastNoiseLite.new()

@@ -14,6 +14,11 @@ extends Node3D
 @export var min_height: float = 6.0
 @export var max_height: float = 12.0
 
+# Ramp configuration
+@export var enable_ramps: bool = true
+@export var ramp_angle_degrees: float = 20.0
+@export var ramp_width: float = 6.0
+
 # References
 var terrain_generator = null
 var buildings: Array[StaticBody3D] = []
@@ -86,6 +91,8 @@ func _generate_buildings():
 			buildings.append(building)
 			placed_positions.append(Vector2(pos_x, pos_z))
 			print("  - Placed building at (", pos_x, ", ", terrain_height, ", ", pos_z, ") size: ", width, "x", depth, "x", height)
+			if enable_ramps:
+				_add_ramp(building, width, depth, height)
 
 func _create_building(position: Vector3, width: float, depth: float, height: float, rng: RandomNumberGenerator) -> StaticBody3D:
 	var building_body = StaticBody3D.new()
@@ -109,6 +116,42 @@ func _create_building(position: Vector3, width: float, depth: float, height: flo
 	building_body.position = position
 	
 	return building_body
+
+func _add_ramp(building: StaticBody3D, width: float, depth: float, height: float) -> void:
+	var roof_y = building.position.y + height
+	var angle_rad = deg_to_rad(ramp_angle_degrees)
+	var min_length = 2.0
+	var length = max(height / tan(angle_rad), min_length)
+	var face_z = building.position.z + depth * 0.5
+	var base_height = building.position.y
+	for _i in range(2):
+		var base_pos = Vector3(building.position.x, roof_y - height, face_z + length)
+		if terrain_generator and terrain_generator.has_method("get_height_at"):
+			base_height = terrain_generator.get_height_at(base_pos.x, base_pos.z)
+		else:
+			base_height = building.position.y
+		height = max(roof_y - base_height, 0.5)
+		length = max(height / tan(angle_rad), min_length)
+	var ramp_mesh = _create_ramp_mesh(length, ramp_width, height)
+	var ramp_body = StaticBody3D.new()
+	ramp_body.name = building.name + "_Ramp"
+	var mesh_instance = MeshInstance3D.new()
+	mesh_instance.mesh = ramp_mesh
+	ramp_body.add_child(mesh_instance)
+	var collision_shape = CollisionShape3D.new()
+	collision_shape.shape = ramp_mesh.create_trimesh_shape()
+	ramp_body.add_child(collision_shape)
+	ramp_body.position = Vector3(building.position.x, roof_y, face_z)
+	var base_world = ramp_body.to_global(Vector3(0, -height, length))
+	var base_delta = base_world.y - base_height
+	if abs(base_delta) > 0.01:
+		ramp_body.position.y -= base_delta
+		base_world = ramp_body.to_global(Vector3(0, -height, length))
+		var roof_world = ramp_body.to_global(Vector3(0, 0, 0))
+		ramp_body.position.y += roof_y - roof_world.y
+	var ramp_material = _create_ramp_material()
+	mesh_instance.material_override = ramp_material
+	add_child(ramp_body)
 
 func _generate_building_mesh(width: float, depth: float, height: float) -> ArrayMesh:
 	var mesh = ArrayMesh.new()
@@ -200,6 +243,30 @@ func _generate_building_mesh(width: float, depth: float, height: float) -> Array
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
+func _create_ramp_mesh(length: float, width: float, height: float) -> ArrayMesh:
+	var mesh = ArrayMesh.new()
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var half_width = width * 0.5
+	var vertices = PackedVector3Array([
+		Vector3(-half_width, 0, 0),
+		Vector3(half_width, 0, 0),
+		Vector3(-half_width, -height, length),
+		Vector3(half_width, -height, length),
+		Vector3(-half_width, -height, 0),
+		Vector3(half_width, -height, 0)
+	])
+	var indices = PackedInt32Array([
+		0, 2, 1, 1, 2, 3,
+		2, 3, 5, 2, 5, 4,
+		0, 1, 5, 0, 5, 4,
+		0, 2, 4, 1, 3, 5
+	])
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
 func _create_building_material() -> StandardMaterial3D:
 	var material = StandardMaterial3D.new()
 	# Building color (stone/concrete gray)
@@ -208,3 +275,10 @@ func _create_building_material() -> StandardMaterial3D:
 	material.metallic = 0.1
 	return material
 
+func _create_ramp_material() -> StandardMaterial3D:
+	var material = StandardMaterial3D.new()
+	material.albedo_color = Color(0.2, 0.4, 1.0)
+	material.roughness = 0.8
+	material.metallic = 0.1
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
